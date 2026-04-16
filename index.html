@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>BriefCast</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    *  { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+    html,body { height:100%; overflow:hidden; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', sans-serif;
+      background: #0d2060;
+      color: white;
+      user-select: none;
+    }
+    #root { height:100%; max-width:430px; margin:0 auto; }
+
+    /* waveform */
+    @keyframes w1{0%,100%{height:3px}50%{height:14px}}
+    @keyframes w2{0%,100%{height:7px}50%{height:20px}}
+    @keyframes w3{0%,100%{height:4px}50%{height:16px}}
+    @keyframes w4{0%,100%{height:9px}50%{height:12px}}
+    @keyframes w5{0%,100%{height:5px}50%{height:18px}}
+    .w1{animation:w1 .9s ease-in-out infinite}
+    .w2{animation:w2 .72s ease-in-out infinite .1s}
+    .w3{animation:w3 1.1s ease-in-out infinite .22s}
+    .w4{animation:w4 .8s ease-in-out infinite .06s}
+    .w5{animation:w5 1.0s ease-in-out infinite .16s}
+
+    /* knob glow pulse */
+    @keyframes glowPulse{0%{opacity:.55;transform:scale(1)}50%{opacity:.9;transform:scale(1.06)}100%{opacity:.55;transform:scale(1)}}
+    .glow-ring{animation:glowPulse 2.2s ease-in-out infinite}
+
+    /* knob grid overlay */
+    .knob-grid {
+      position:absolute; inset:0; border-radius:50%; overflow:hidden; pointer-events:none;
+      background-image:
+        repeating-linear-gradient(0deg,   rgba(255,255,255,0.045) 0px, rgba(255,255,255,0.045) 1px, transparent 1px, transparent 14px),
+        repeating-linear-gradient(90deg,  rgba(255,255,255,0.045) 0px, rgba(255,255,255,0.045) 1px, transparent 1px, transparent 14px);
+    }
+
+    /* snippet */
+    @keyframes slideUp{from{transform:translateY(20px);opacity:0}to{transform:translateY(0);opacity:1}}
+    .slide-up{animation:slideUp .28s cubic-bezier(.22,1,.36,1)}
+
+    /* smooth card snap (disabled while dragging) */
+    .card-snap { transition: transform .38s cubic-bezier(.34,1.1,.64,1), opacity .28s ease; }
+
+    button { cursor:pointer; font-family:inherit; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+/* ── DATA ── */
+const CARDS = [
+  {
+    id:'slack', source:'SLACK', title:'Team\nHighlights', duration:4,
+    colorA:'#9333EA', colorB:'#6D28D9',
+    items:[
+      'Amsterdam team flagged feedback on the Accenture proposal — call before end of week',
+      'Design sprint kickoff moved to Thursday 10am',
+      'Q2 review invite from CFO — your RSVP is pending',
+    ],
+  },
+  {
+    id:'email', source:'OUTLOOK', title:'Email\nPriorities', duration:5,
+    colorA:'#0EA5E9', colorB:'#2563EB',
+    items:[
+      'Heineken: revised timeline requested by Friday',
+      'Board agenda from Sarah — review by end of day',
+      'Finance: invoice #4421 approval pending since Tuesday',
+    ],
+  },
+  {
+    id:'ft', source:'FINANCIAL TIMES', title:'FT Morning\nBrief', duration:7,
+    colorA:'#EC4899', colorB:'#7C3AED',
+    items:[
+      'AI reshaping the creative agency model — European studios respond',
+      'Dutch consumer growth slows to 1.2% in Q1, below forecasts',
+      'LVMH doubles down on experiential brand strategy',
+      'ECB signals cautious approach to rate cuts through summer',
+    ],
+  },
+  {
+    id:'focus', source:'FOCUS PILLARS', title:'Growth\n& BD', duration:3,
+    colorA:'#22C55E', colorB:'#0D9488',
+    items:[
+      'New inbound from ASML — design transformation, 6-month scope',
+      'ING exploring extended scope: AI-assisted UX research',
+    ],
+  },
+  {
+    id:'actions', source:'TODAY', title:'Next\nSteps', duration:4,
+    colorA:'#F59E0B', colorB:'#EA580C',
+    items:[
+      'Reply to Heineken — revised timeline',
+      'RSVP Q2 board review',
+      'Approve invoice #4421',
+      'Call Amsterdam re: Accenture feedback',
+    ],
+  },
+];
+
+/* time boundaries per card (in seconds) */
+const STARTS = CARDS.reduce((acc, c, i) => {
+  acc.push(i === 0 ? 0 : acc[i-1] + CARDS[i-1].duration * 60);
+  return acc;
+}, []);
+const TOTAL_SEC = STARTS[STARTS.length-1] + CARDS[CARDS.length-1].duration * 60;
+
+/* ── ART ── */
+function CardArt({ id }) {
+  const p = 'rgba(255,255,255,0.18)', m = 'rgba(255,255,255,0.12)';
+  if (id==='slack')   return <svg viewBox="0 0 200 200" style={{width:'100%',height:'100%'}}><circle cx="100" cy="100" r="80" fill={p}/><path d="M 30 130 A 80 80 0 0 1 170 130 Z" fill={m}/><line x1="100" y1="20" x2="100" y2="180" stroke="rgba(255,255,255,0.15)" strokeWidth="2"/></svg>;
+  if (id==='email')   return <svg viewBox="0 0 200 200" style={{width:'100%',height:'100%'}}><circle cx="100" cy="105" r="70" fill={p}/><circle cx="100" cy="105" r="40" fill={m}/><circle cx="100" cy="105" r="16" fill="rgba(255,255,255,0.22)"/></svg>;
+  if (id==='ft')      return <svg viewBox="0 0 200 200" style={{width:'100%',height:'100%'}}><rect x="30" y="55" width="140" height="18" rx="9" fill={p}/><rect x="30" y="85" width="100" height="16" rx="8" fill={m}/><rect x="30" y="113" width="120" height="16" rx="8" fill={m}/><rect x="30" y="141" width="80" height="16" rx="8" fill="rgba(255,255,255,0.08)"/></svg>;
+  if (id==='focus')   return <svg viewBox="0 0 200 200" style={{width:'100%',height:'100%'}}><circle cx="100" cy="100" r="78" fill="none" stroke={p} strokeWidth="12"/><circle cx="100" cy="100" r="50" fill="none" stroke={m} strokeWidth="10"/><circle cx="100" cy="100" r="24" fill="rgba(255,255,255,0.22)"/></svg>;
+  return                     <svg viewBox="0 0 200 200" style={{width:'100%',height:'100%'}}><polyline points="35,105 75,148 165,55" fill="none" stroke={p} strokeWidth="18" strokeLinecap="round" strokeLinejoin="round"/><circle cx="100" cy="100" r="74" fill="none" stroke={m} strokeWidth="8"/></svg>;
+}
+
+/* ── STORY BAR ── */
+function StoryBar({ count, activeSeg, segPct, played }) {
+  return (
+    <div style={{display:'flex',gap:'4px',height:'2.5px'}}>
+      {Array.from({length:count}).map((_,i) => {
+        const fill = played ? 100 : i < activeSeg ? 100 : i === activeSeg ? segPct : 0;
+        return (
+          <div key={i} style={{flex:1,background:'rgba(255,255,255,0.25)',borderRadius:'2px',overflow:'hidden'}}>
+            <div style={{width:`${fill}%`,height:'100%',background:'white',transition:fill>0&&fill<100?'width .5s linear':'none'}}/>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ── ICONS ── */
+const CloseIco = ({s=14}) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>;
+
+/* ── KNOB ── */
+function Knob({ isPlaying, cardColorA, cardColorB, onClick }) {
+  // Neutral palette when idle
+  const idleGrad   = 'radial-gradient(circle at 38% 28%, rgba(255,255,255,0.22) 0%, rgba(140,170,255,0.08) 55%, rgba(80,110,210,0.04) 100%)';
+  const activeGrad = `radial-gradient(circle at 38% 28%, rgba(255,255,255,0.32) 0%, ${cardColorA}28 50%, ${cardColorB}10 100%)`;
+
+  return (
+    <div style={{position:'relative', display:'flex', alignItems:'center', justifyContent:'center'}}>
+
+      {/* Outer diffused glow — only when playing, matches card color */}
+      {isPlaying && (
+        <div className="glow-ring" style={{
+          position:'absolute',
+          width:'180px', height:'180px',
+          borderRadius:'50%',
+          background:`radial-gradient(circle, ${cardColorA}55 0%, ${cardColorA}22 45%, transparent 72%)`,
+          pointerEvents:'none',
+        }}/>
+      )}
+
+      {/* Secondary tighter glow ring */}
+      {isPlaying && (
+        <div style={{
+          position:'absolute',
+          width:'136px', height:'136px',
+          borderRadius:'50%',
+          boxShadow:`0 0 28px 10px ${cardColorA}60`,
+          pointerEvents:'none',
+          transition:'box-shadow .6s ease',
+        }}/>
+      )}
+
+      {/* The knob */}
+      <button
+        onClick={onClick}
+        style={{
+          width:'112px', height:'112px',
+          borderRadius:'50%',
+          background: isPlaying ? activeGrad : idleGrad,
+          border:`1.5px solid ${isPlaying ? `${cardColorA}55` : 'rgba(255,255,255,0.15)'}`,
+          backdropFilter:'blur(24px)',
+          boxShadow: isPlaying
+            ? `inset 0 1.5px 0 rgba(255,255,255,0.35), inset 0 -1px 0 rgba(0,0,0,0.2), 0 12px 40px rgba(0,0,0,0.45)`
+            : `inset 0 1.5px 0 rgba(255,255,255,0.18), inset 0 -1px 0 rgba(0,0,0,0.15), 0 8px 30px rgba(0,0,0,0.35)`,
+          transform: isPlaying ? 'scale(1.10)' : 'scale(1)',
+          transition:'transform .45s cubic-bezier(.34,1.3,.64,1), background .5s ease, border-color .5s ease, box-shadow .5s ease',
+          position:'relative', overflow:'hidden', cursor:'pointer',
+        }}
+      >
+        {/* Grid texture overlay */}
+        <div className="knob-grid"/>
+
+        {/* Glossy highlight arc at top */}
+        <div style={{
+          position:'absolute', top:'10px', left:'50%',
+          transform:'translateX(-50%)',
+          width:'50px', height:'18px',
+          background:'rgba(255,255,255,0.12)',
+          borderRadius:'50%',
+          filter:'blur(4px)',
+        }}/>
+
+        {/* Center indicator dot */}
+        <div style={{
+          position:'absolute', top:'18px', left:'50%',
+          transform:'translateX(-50%)',
+          width: isPlaying ? '8px' : '7px',
+          height: isPlaying ? '8px' : '7px',
+          borderRadius:'50%',
+          background:'white',
+          boxShadow: isPlaying
+            ? `0 0 10px 4px rgba(255,255,255,0.9), 0 0 20px 6px ${cardColorA}80`
+            : '0 0 6px 2px rgba(255,255,255,0.6)',
+          transition:'all .45s ease',
+        }}/>
+      </button>
+    </div>
+  );
+}
+const Wave = ({color='white'}) => (
+  <div style={{display:'flex',alignItems:'flex-end',gap:'3px',height:'22px'}}>
+    {['w1','w2','w3','w4','w5'].map((c,i)=>(
+      <div key={i} className={c} style={{width:'3px',height:'4px',borderRadius:'2px',background:color}}/>
+    ))}
+  </div>
+);
+
+/* ── APP ── */
+function App() {
+  const [center,    setCenter]    = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [elapsed,   setElapsed]   = useState(0);
+  const [snippet,   setSnippet]   = useState(null);
+
+  /* swipe state */
+  const touchStartX  = useRef(null);
+  const touchStartY  = useRef(null);
+  const [dragX,    setDragX]    = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const isHorizSwipe = useRef(false);
+
+  const timerRef = useRef(null);
+
+  /* ── timer ── */
+  useEffect(() => {
+    if (isPlaying) {
+      timerRef.current = setInterval(() => {
+        setElapsed(e => {
+          if (e >= TOTAL_SEC) { setIsPlaying(false); return TOTAL_SEC; }
+          return e + 1;
+        });
+      }, 1000);
+    } else {
+      clearInterval(timerRef.current);
+    }
+    return () => clearInterval(timerRef.current);
+  }, [isPlaying]);
+
+  /* ── auto-advance center while playing ── */
+  useEffect(() => {
+    if (!isPlaying) return;
+    const idx = STARTS.reduce((cur,t,i) => elapsed >= t ? i : cur, 0);
+    if (idx !== center) {
+      setCenter(idx);
+      setSnippet(null);
+    }
+  }, [elapsed, isPlaying]);
+
+  /* ── navigate to card (sets both center + elapsed jump) ── */
+  const navigateTo = useCallback((idx) => {
+    const clamped = Math.max(0, Math.min(CARDS.length-1, idx));
+    setCenter(clamped);
+    setElapsed(STARTS[clamped]);   // jump playhead to that card's start
+    setSnippet(null);
+  }, []);
+
+  /* ── touch handlers ── */
+  const onTouchStart = (e) => {
+    touchStartX.current = e.touches[0].clientX;
+    touchStartY.current = e.touches[0].clientY;
+    isHorizSwipe.current = false;
+    setDragging(true);
+    setDragX(0);
+  };
+
+  const onTouchMove = (e) => {
+    if (touchStartX.current === null) return;
+    const dx = e.touches[0].clientX - touchStartX.current;
+    const dy = e.touches[0].clientY - touchStartY.current;
+
+    // lock direction on first move
+    if (!isHorizSwipe.current && Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+    if (!isHorizSwipe.current) {
+      isHorizSwipe.current = Math.abs(dx) > Math.abs(dy);
+    }
+
+    if (isHorizSwipe.current) {
+      e.preventDefault(); // block scroll
+      // clamp: can't drag further if already at edge
+      const bounded = (dx > 0 && center === 0) || (dx < 0 && center === CARDS.length-1)
+        ? dx * 0.18   // heavy rubber-band at edge
+        : dx * 0.42;  // normal drag feel
+      setDragX(bounded);
+    }
+  };
+
+  const onTouchEnd = (e) => {
+    if (touchStartX.current === null) return;
+    const dx = e.changedTouches[0].clientX - touchStartX.current;
+    setDragging(false);
+    setDragX(0);
+
+    if (isHorizSwipe.current && Math.abs(dx) > 48) {
+      if (dx < 0) navigateTo(center + 1);  // swipe left  → next
+      else        navigateTo(center - 1);  // swipe right → prev
+    }
+    touchStartX.current = null;
+  };
+
+  /* ── card position math ── */
+  function cardStyle(idx) {
+    const offset = idx - center;
+    if (Math.abs(offset) > 2) return { display:'none' };
+
+    const abs    = Math.abs(offset);
+    const tx     = offset * 166 + dragX;  // add live drag offset
+    const rotate = offset * 12 - (dragX * 0.025); // subtle rotation with drag
+    const scale  = abs === 0 ? 1 : abs === 1 ? 0.84 : 0.70;
+    const ty     = abs === 0 ? -10 : abs === 1 ? 14 : 32;
+    const opacity= abs === 0 ? 1 : abs === 1 ? 0.82 : 0.45;
+    const zIndex = abs === 0 ? 10 : abs === 1 ? 6 : 2;
+
+    return { transform:`translateX(${tx}px) translateY(${ty}px) rotate(${rotate}deg) scale(${scale})`, opacity, zIndex };
+  }
+
+  /* ── per-card progress ── */
+  const playingIdx  = STARTS.reduce((cur,t,i) => elapsed >= t ? i : cur, 0);
+  const cardElapsed = elapsed - STARTS[playingIdx];
+  const cardDurSec  = CARDS[playingIdx].duration * 60;
+  const itemCount   = CARDS[playingIdx].items.length;
+  const secPerItem  = cardDurSec / itemCount;
+  const activeSeg   = Math.min(itemCount-1, Math.floor(cardElapsed / secPerItem));
+  const segPct      = ((cardElapsed % secPerItem) / secPerItem) * 100;
+
+  /* ── handle play/pause ── */
+  const handlePlay = () => {
+    if (!isPlaying && elapsed === TOTAL_SEC) {
+      // replay from start
+      setElapsed(0);
+      setCenter(0);
+    }
+    setIsPlaying(p => !p);
+  };
+
+  /* ── misc ── */
+  const fmt = s => `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`;
+  const hour  = new Date().getHours();
+  const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const snippetCard = CARDS.find(c => c.id === snippet);
+
+  return (
+    <div style={{
+      height:'100%', display:'flex', flexDirection:'column', overflow:'hidden',
+      background:'linear-gradient(170deg, #1848c8 0%, #0e2d8c 45%, #060e3a 100%)',
+      position:'relative',
+    }}>
+
+      {/* glows */}
+      <div style={{position:'absolute',top:'-100px',right:'-80px',width:'320px',height:'320px',borderRadius:'50%',background:'rgba(99,102,241,0.18)',filter:'blur(80px)',pointerEvents:'none'}}/>
+      <div style={{position:'absolute',bottom:'60px',left:'-60px',width:'260px',height:'260px',borderRadius:'50%',background:'rgba(14,165,233,0.12)',filter:'blur(70px)',pointerEvents:'none'}}/>
+
+      {/* ── HEADING ── */}
+      <div style={{padding:'52px 28px 0',flexShrink:0,position:'relative',zIndex:5}}>
+        <p style={{fontSize:'12px',fontWeight:'600',letterSpacing:'1px',color:'rgba(255,255,255,0.35)',textTransform:'uppercase',marginBottom:'8px'}}>{greet}</p>
+        <h1 style={{fontSize:'56px',fontWeight:'900',letterSpacing:'-2px',lineHeight:'0.95'}}>Brief</h1>
+        <h1 style={{fontSize:'56px',fontWeight:'900',letterSpacing:'-2px',lineHeight:'0.95',color:'rgba(255,255,255,0.28)'}}>Cast</h1>
+      </div>
+
+      {/* ── CARD FAN ── */}
+      <div
+        style={{flex:1, position:'relative', overflow:'hidden', touchAction:'pan-y'}}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+      >
+        {CARDS.map((card, idx) => {
+          const isCenter  = idx === center;
+          const isPlayed  = elapsed > STARTS[idx] + card.duration * 60;
+          const isCurrent = isPlaying && playingIdx === idx;
+
+          /* storybar progress for this specific card */
+          const thisSeg = isCurrent ? activeSeg : 0;
+          const thisPct = isCurrent ? segPct : 0;
+
+          return (
+            <div
+              key={card.id}
+              className={dragging ? '' : 'card-snap'}
+              onClick={() => {
+                if (isCenter) {
+                  setSnippet(prev => prev === card.id ? null : card.id);
+                } else {
+                  navigateTo(idx);
+                }
+              }}
+              style={{
+                position:'absolute',
+                left:'50%', top:'50%',
+                width:'228px', height:'308px',
+                marginLeft:'-114px', marginTop:'-154px',
+                borderRadius:'28px',
+                background:`linear-gradient(148deg,${card.colorA},${card.colorB})`,
+                overflow:'hidden',
+                cursor:'pointer',
+                boxShadow: isCenter
+                  ? '0 28px 70px rgba(0,0,0,0.55), 0 0 0 1.5px rgba(255,255,255,0.18)'
+                  : '0 12px 40px rgba(0,0,0,0.4)',
+                ...cardStyle(idx),
+              }}
+            >
+              {/* Art */}
+              <div style={{position:'absolute',inset:0,padding:'20px 20px 0'}}>
+                <CardArt id={card.id}/>
+              </div>
+
+              {/* Content */}
+              <div style={{position:'absolute',inset:0,padding:'16px 18px 20px',display:'flex',flexDirection:'column',justifyContent:'space-between'}}>
+                <div>
+                  <StoryBar count={card.items.length} activeSeg={thisSeg} segPct={thisPct} played={isPlayed}/>
+                  <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginTop:'10px'}}>
+                    <span style={{fontSize:'9px',fontWeight:'700',letterSpacing:'0.9px',color:'rgba(255,255,255,0.55)'}}>{card.source}</span>
+                    {isCurrent && <Wave color="rgba(255,255,255,0.9)"/>}
+                  </div>
+                </div>
+                <div>
+                  <div style={{fontSize:'27px',fontWeight:'900',lineHeight:'1.1',letterSpacing:'-0.8px',whiteSpace:'pre-line',textShadow:'0 2px 12px rgba(0,0,0,0.2)'}}>
+                    {card.title}
+                  </div>
+                  <div style={{marginTop:'8px',fontSize:'11px',fontWeight:'600',color:'rgba(255,255,255,0.5)'}}>
+                    {card.duration} min · {card.items.length} highlights
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── DOTS ── */}
+      <div style={{display:'flex',justifyContent:'center',gap:'6px',marginBottom:'10px',flexShrink:0,zIndex:5}}>
+        {CARDS.map((_,i) => (
+          <div key={i} onClick={() => navigateTo(i)} style={{
+            width:i===center?'18px':'6px', height:'6px', borderRadius:'3px',
+            background:i===center?'white':'rgba(255,255,255,0.22)',
+            transition:'all .3s ease', cursor:'pointer',
+          }}/>
+        ))}
+      </div>
+
+      {/* ── SNIPPET PANEL ── */}
+      {snippetCard && (
+        <div className="slide-up" style={{
+          position:'absolute', bottom:'130px', left:'16px', right:'16px',
+          borderRadius:'24px',
+          background:'rgba(8,18,60,0.94)', backdropFilter:'blur(24px)',
+          border:'1px solid rgba(255,255,255,0.1)',
+          zIndex:30, overflow:'hidden',
+        }}>
+          <div style={{height:'2.5px',background:`linear-gradient(90deg,${snippetCard.colorA},${snippetCard.colorB})`}}/>
+          <div style={{padding:'16px 18px'}}>
+            <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:'13px'}}>
+              <div>
+                <div style={{fontSize:'9px',fontWeight:'700',letterSpacing:'1px',color:'rgba(255,255,255,0.4)',textTransform:'uppercase',marginBottom:'3px'}}>{snippetCard.source}</div>
+                <div style={{fontSize:'16px',fontWeight:'800',letterSpacing:'-0.4px'}}>{snippetCard.title.replace('\n',' ')}</div>
+              </div>
+              <button onClick={()=>setSnippet(null)} style={{width:'28px',height:'28px',borderRadius:'50%',background:'rgba(255,255,255,0.1)',border:'none',display:'flex',alignItems:'center',justifyContent:'center',color:'rgba(255,255,255,0.6)',flexShrink:0}}>
+                <CloseIco/>
+              </button>
+            </div>
+            <div style={{display:'flex',flexDirection:'column',gap:'7px'}}>
+              {snippetCard.items.map((item,i) => (
+                <div key={i} style={{display:'flex',alignItems:'flex-start',gap:'10px',background:'rgba(255,255,255,0.05)',borderRadius:'12px',padding:'10px 13px'}}>
+                  <div style={{width:'5px',height:'5px',borderRadius:'50%',background:snippetCard.colorA,flexShrink:0,marginTop:'5px'}}/>
+                  <p style={{fontSize:'13px',color:'rgba(255,255,255,0.82)',lineHeight:'1.5',margin:0}}>{item}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── PLAYER AREA ── */}
+      <div style={{flexShrink:0,display:'flex',flexDirection:'column',alignItems:'center',paddingBottom:'40px',position:'relative',zIndex:10}}>
+
+        {/* status line */}
+        <div style={{height:'20px',marginBottom:'16px',display:'flex',alignItems:'center'}}>
+          {isPlaying ? (
+            <span style={{fontSize:'12px',color:'rgba(255,255,255,0.4)',letterSpacing:'0.3px'}}>
+              {fmt(elapsed)} · {CARDS[playingIdx].title.replace('\n',' ')}
+              <span style={{color:'rgba(255,255,255,0.2)'}}> · {fmt(TOTAL_SEC - elapsed)} left</span>
+            </span>
+          ) : elapsed === 0 ? (
+            <span style={{fontSize:'12px',color:'rgba(255,255,255,0.25)',letterSpacing:'0.3px'}}>Swipe or tap to start</span>
+          ) : elapsed >= TOTAL_SEC ? (
+            <span style={{fontSize:'12px',color:'rgba(255,255,255,0.35)'}}>All done · tap to replay</span>
+          ) : (
+            <span style={{fontSize:'12px',color:'rgba(255,255,255,0.35)',letterSpacing:'0.3px'}}>{fmt(elapsed)} · paused</span>
+          )}
+        </div>
+
+        {/* knob */}
+        <Knob
+          isPlaying={isPlaying}
+          cardColorA={CARDS[isPlaying ? playingIdx : center].colorA}
+          cardColorB={CARDS[isPlaying ? playingIdx : center].colorB}
+          onClick={handlePlay}
+        />
+
+      </div>
+
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
